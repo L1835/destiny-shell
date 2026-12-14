@@ -14,6 +14,17 @@
   var OV_ID = 'ds-overlay';
   var STYLE_ID = 'ds-host-style';
 
+  // 酒馆助手在隐藏 iframe 中执行脚本，必须穿透到酒馆主窗口操作 DOM
+  var hostWin = (function () {
+    try {
+      if (window.parent && window.parent !== window && window.parent.document) {
+        return window.parent;
+      }
+    } catch (e) {}
+    return window;
+  })();
+  var hostDoc = hostWin.document;
+
   // 发布到社区时填写你的 GitHub 仓库（格式: '用户名/仓库名@分支或Tag'，例如 'alice/destiny-shell@v1.37'）
   // 留空时仅使用本地 /user/files/destiny-shell/
   var CDN_REPO = 'L1835/destiny-shell@main';
@@ -46,7 +57,7 @@
       if (ctrl) ctrl.abort();
     }, timeoutMs || 3500);
     try {
-      var res = await fetch(url, { method: 'HEAD', cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined });
+      var res = await hostWin.fetch(url, { method: 'HEAD', cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined });
       return res.ok;
     } catch (e) {
       return false;
@@ -58,7 +69,7 @@
   async function resolveAssetBase() {
     if (resolvedBase) return resolvedBase;
     try {
-      var cached = sessionStorage.getItem(CACHE_KEY);
+      var cached = hostWin.sessionStorage.getItem(CACHE_KEY);
       if (cached) {
         resolvedBase = cached;
         return resolvedBase;
@@ -68,28 +79,28 @@
     var list = candidateBases();
     for (var i = 0; i < list.length; i++) {
       var base = list[i];
-      var testUrl = base.charAt(0) === '/' ? new URL(base + PROBE_FILE, document.baseURI).href : base + PROBE_FILE;
+      var testUrl = base.charAt(0) === '/' ? new URL(base + PROBE_FILE, hostDoc.baseURI).href : base + PROBE_FILE;
       if (await probeReachable(testUrl, i === 0 ? 1500 : 4000)) {
-        resolvedBase = base.charAt(0) === '/' ? new URL(base, document.baseURI).href : base;
-        try { sessionStorage.setItem(CACHE_KEY, resolvedBase); } catch (e) {}
+        resolvedBase = base.charAt(0) === '/' ? new URL(base, hostDoc.baseURI).href : base;
+        try { hostWin.sessionStorage.setItem(CACHE_KEY, resolvedBase); } catch (e) {}
         return resolvedBase;
       }
     }
-    resolvedBase = new URL(LOCAL_BASE, document.baseURI).href;
+    resolvedBase = new URL(LOCAL_BASE, hostDoc.baseURI).href;
     return resolvedBase;
   }
 
   function ensureHostStyle() {
-    var old = document.getElementById(STYLE_ID);
+    var old = hostDoc.getElementById(STYLE_ID);
     if (old) old.remove();
-    var st = document.createElement('style');
+    var st = hostDoc.createElement('style');
     st.id = STYLE_ID;
     st.textContent = HOST_CSS;
-    document.head.appendChild(st);
+    hostDoc.head.appendChild(st);
   }
 
   function notifyIframe(visible) {
-    var iframe = document.querySelector('#' + OV_ID + ' .ds-iframe');
+    var iframe = hostDoc.querySelector('#' + OV_ID + ' .ds-iframe');
     if (iframe && iframe.contentWindow) {
       try {
         iframe.contentWindow.postMessage({ type: 'ds-visibility', visible: !!visible }, '*');
@@ -98,7 +109,7 @@
   }
 
   function armBarHide() {
-    var ov = document.getElementById(OV_ID);
+    var ov = hostDoc.getElementById(OV_ID);
     if (!ov) return;
     ov.classList.remove('ds-bar-hidden');
     clearTimeout(idleTimer);
@@ -108,9 +119,9 @@
   }
 
   async function buildOverlay() {
-    if (document.getElementById(OV_ID)) return;
+    if (hostDoc.getElementById(OV_ID)) return;
     var base = await resolveAssetBase();
-    var ov = document.createElement('div');
+    var ov = hostDoc.createElement('div');
     ov.id = OV_ID;
     ov.innerHTML =
       '<div class="ds-frame">' +
@@ -121,7 +132,7 @@
       '</div>' +
       '<iframe class="ds-iframe" allow="clipboard-read; clipboard-write"></iframe>' +
       '</div>';
-    document.body.appendChild(ov);
+    hostDoc.body.appendChild(ov);
     var iframe = ov.querySelector('.ds-iframe');
     iframe.srcdoc = APP_HTML.replace('__DS_ASSET_BASE__', base);
     iframe.addEventListener('load', function () {
@@ -137,36 +148,36 @@
 
   async function open() {
     await buildOverlay();
-    var ov = document.getElementById(OV_ID);
+    var ov = hostDoc.getElementById(OV_ID);
     if (!ov) return;
     ov.classList.add('ds-show');
-    document.body.classList.add('ds-locked');
+    hostDoc.body.classList.add('ds-locked');
     armBarHide();
     notifyIframe(true);
   }
 
   function close() {
-    var ov = document.getElementById(OV_ID);
+    var ov = hostDoc.getElementById(OV_ID);
     if (ov) ov.classList.remove('ds-show');
-    document.body.classList.remove('ds-locked');
+    hostDoc.body.classList.remove('ds-locked');
     notifyIframe(false);
   }
 
   var qrObserver = null;
 
   function ensureQrContainer() {
-    var bar = document.getElementById('qr--bar');
+    var bar = hostDoc.getElementById('qr--bar');
     if (!bar) {
-      var sendForm = document.getElementById('send_form');
+      var sendForm = hostDoc.getElementById('send_form');
       if (!sendForm) return null;
-      bar = document.createElement('div');
+      bar = hostDoc.createElement('div');
       bar.id = 'qr--bar';
       bar.className = 'flex-container flexGap5';
       sendForm.prepend(bar);
     }
     var wrap = bar.querySelector('.qr--buttons');
     if (!wrap) {
-      wrap = document.createElement('div');
+      wrap = hostDoc.createElement('div');
       wrap.className = 'qr--buttons';
       bar.appendChild(wrap);
     }
@@ -175,19 +186,19 @@
 
   function buildButton(attempt) {
     attempt = attempt || 0;
-    if (document.getElementById(BTN_ID)) return;
+    if (hostDoc.getElementById(BTN_ID)) return;
     var container = ensureQrContainer();
     if (!container) {
       if (attempt < 25) setTimeout(function () { buildButton(attempt + 1); }, 300);
       return;
     }
-    var b = document.createElement('div');
+    var b = hostDoc.createElement('div');
     b.id = BTN_ID;
     b.className = 'qr--button menu_button interactable';
     b.setAttribute('role', 'button');
     b.setAttribute('tabindex', '0');
     b.title = '打开命定 · 沉浸外壳（' + VERSION + '）';
-    var lbl = document.createElement('div');
+    var lbl = hostDoc.createElement('div');
     lbl.className = 'qr--button-label';
     lbl.textContent = '命定沉浸外壳';
     b.appendChild(lbl);
@@ -202,11 +213,11 @@
   }
 
   function watchQrBar() {
-    var target = document.getElementById('send_form');
+    var target = hostDoc.getElementById('send_form');
     if (!target || typeof MutationObserver === 'undefined') return;
     if (qrObserver) qrObserver.disconnect();
     qrObserver = new MutationObserver(function () {
-      if (!document.getElementById(BTN_ID)) buildButton();
+      if (!hostDoc.getElementById(BTN_ID)) buildButton();
     });
     qrObserver.observe(target, { childList: true, subtree: true });
   }
@@ -221,23 +232,23 @@
       qrObserver.disconnect();
       qrObserver = null;
     }
-    document.removeEventListener('keydown', onKeydown);
-    var ov = document.getElementById(OV_ID);
+    hostDoc.removeEventListener('keydown', onKeydown);
+    var ov = hostDoc.getElementById(OV_ID);
     if (ov) ov.remove();
-    var b = document.getElementById(BTN_ID);
+    var b = hostDoc.getElementById(BTN_ID);
     if (b) b.remove();
-    var st = document.getElementById(STYLE_ID);
+    var st = hostDoc.getElementById(STYLE_ID);
     if (st) st.remove();
   }
 
-  if (window.__dshHost && typeof window.__dshHost.dispose === 'function') {
-    try { window.__dshHost.dispose(); } catch (e) {}
+  if (hostWin.__dshHost && typeof hostWin.__dshHost.dispose === 'function') {
+    try { hostWin.__dshHost.dispose(); } catch (e) {}
   }
 
   ensureHostStyle();
   buildButton();
   watchQrBar();
-  document.addEventListener('keydown', onKeydown);
-  window.__dshHost = { version: VERSION, open: open, close: close, dispose: dispose };
-  console.log('[命定外壳] 单文件脚本已加载 ' + VERSION);
+  hostDoc.addEventListener('keydown', onKeydown);
+  hostWin.__dshHost = { version: VERSION, open: open, close: close, dispose: dispose };
+  console.log('[命定外壳] 酒馆助手脚本已加载 ' + VERSION);
 })();
