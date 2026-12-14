@@ -21,6 +21,11 @@
         return window.parent;
       }
     } catch (e) {}
+    try {
+      if (window.top && window.top !== window && window.top.document) {
+        return window.top;
+      }
+    } catch (e) {}
     return window;
   })();
   var hostDoc = hostWin.document;
@@ -37,6 +42,8 @@
 
   var resolvedBase = null;
   var idleTimer = null;
+  var iframeReady = false;
+  var iframeLoading = false;
 
   function candidateBases() {
     var list = [LOCAL_BASE];
@@ -55,7 +62,7 @@
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = setTimeout(function () {
       if (ctrl) ctrl.abort();
-    }, timeoutMs || 3500);
+    }, timeoutMs || 2500);
     try {
       var res = await hostWin.fetch(url, { method: 'HEAD', cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined });
       return res.ok;
@@ -80,7 +87,7 @@
     for (var i = 0; i < list.length; i++) {
       var base = list[i];
       var testUrl = base.charAt(0) === '/' ? new URL(base + PROBE_FILE, hostDoc.baseURI).href : base + PROBE_FILE;
-      if (await probeReachable(testUrl, i === 0 ? 1500 : 4000)) {
+      if (await probeReachable(testUrl, i === 0 ? 800 : 2500)) {
         resolvedBase = base.charAt(0) === '/' ? new URL(base, hostDoc.baseURI).href : base;
         try { hostWin.sessionStorage.setItem(CACHE_KEY, resolvedBase); } catch (e) {}
         return resolvedBase;
@@ -118,10 +125,10 @@
     }, 2500);
   }
 
-  async function buildOverlay() {
-    if (hostDoc.getElementById(OV_ID)) return;
-    var base = await resolveAssetBase();
-    var ov = hostDoc.createElement('div');
+  function ensureOverlayShell() {
+    var ov = hostDoc.getElementById(OV_ID);
+    if (ov) return ov;
+    ov = hostDoc.createElement('div');
     ov.id = OV_ID;
     ov.innerHTML =
       '<div class="ds-frame">' +
@@ -134,7 +141,6 @@
       '</div>';
     hostDoc.body.appendChild(ov);
     var iframe = ov.querySelector('.ds-iframe');
-    iframe.srcdoc = APP_HTML.replace('__DS_ASSET_BASE__', base);
     iframe.addEventListener('load', function () {
       notifyIframe(ov.classList.contains('ds-show'));
     });
@@ -144,16 +150,42 @@
     });
     ov.addEventListener('mousemove', armBarHide);
     ov.addEventListener('touchstart', armBarHide, { passive: true });
+    return ov;
+  }
+
+  function closeExtensionsMenu() {
+    var menu = hostDoc.getElementById('extensionsMenu');
+    if (menu) menu.style.display = 'none';
+    var wandBtn = hostDoc.getElementById('extensionsMenuButton');
+    if (wandBtn) wandBtn.classList.remove('active');
   }
 
   async function open() {
-    await buildOverlay();
-    var ov = hostDoc.getElementById(OV_ID);
-    if (!ov) return;
-    ov.classList.add('ds-show');
-    hostDoc.body.classList.add('ds-locked');
-    armBarHide();
-    notifyIframe(true);
+    try {
+      closeExtensionsMenu();
+      var ov = ensureOverlayShell();
+      ov.classList.add('ds-show');
+      hostDoc.body.classList.add('ds-locked');
+      armBarHide();
+      if (!iframeReady && !iframeLoading) {
+        iframeLoading = true;
+        var base = await resolveAssetBase();
+        var iframe = ov.querySelector('.ds-iframe');
+        if (iframe) {
+          iframe.srcdoc = APP_HTML.replace('__DS_ASSET_BASE__', base);
+          iframeReady = true;
+        }
+        iframeLoading = false;
+      } else {
+        notifyIframe(true);
+      }
+    } catch (err) {
+      iframeLoading = false;
+      console.error('[命定外壳] 打开失败:', err);
+      if (hostWin.toastr && typeof hostWin.toastr.error === 'function') {
+        hostWin.toastr.error('命定沉浸外壳打开失败，请打开控制台查看报错');
+      }
+    }
   }
 
   function close() {
@@ -163,63 +195,57 @@
     notifyIframe(false);
   }
 
-  var qrObserver = null;
+  var menuObserver = null;
 
-  function ensureQrContainer() {
-    var bar = hostDoc.getElementById('qr--bar');
-    if (!bar) {
-      var sendForm = hostDoc.getElementById('send_form');
-      if (!sendForm) return null;
-      bar = hostDoc.createElement('div');
-      bar.id = 'qr--bar';
-      bar.className = 'flex-container flexGap5';
-      sendForm.prepend(bar);
-    }
-    var wrap = bar.querySelector('.qr--buttons');
-    if (!wrap) {
-      wrap = hostDoc.createElement('div');
-      wrap.className = 'qr--buttons';
-      bar.appendChild(wrap);
-    }
-    return wrap;
-  }
-
-  function buildButton(attempt) {
+  function buildMenuButton(attempt) {
     attempt = attempt || 0;
     if (hostDoc.getElementById(BTN_ID)) return;
-    var container = ensureQrContainer();
-    if (!container) {
-      if (attempt < 25) setTimeout(function () { buildButton(attempt + 1); }, 300);
+    var menu = hostDoc.getElementById('extensionsMenu');
+    if (!menu) {
+      if (attempt < 30) setTimeout(function () { buildMenuButton(attempt + 1); }, 300);
       return;
     }
     var b = hostDoc.createElement('div');
     b.id = BTN_ID;
-    b.className = 'qr--button menu_button interactable';
+    b.className = 'list-group-item flex-container flexGap5 interactable';
     b.setAttribute('role', 'button');
     b.setAttribute('tabindex', '0');
     b.title = '打开命定 · 沉浸外壳（' + VERSION + '）';
-    var lbl = hostDoc.createElement('div');
-    lbl.className = 'qr--button-label';
+    var ico = hostDoc.createElement('div');
+    ico.className = 'fa-solid fa-book-open extensionsMenuExtensionButton';
+    var lbl = hostDoc.createElement('span');
     lbl.textContent = '命定沉浸外壳';
+    b.appendChild(ico);
     b.appendChild(lbl);
-    b.addEventListener('click', open);
+    b.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      open();
+    });
     b.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
+        e.stopPropagation();
         open();
       }
     });
-    container.appendChild(b);
+    menu.appendChild(b);
+    var wandBtn = hostDoc.getElementById('extensionsMenuButton');
+    if (wandBtn && wandBtn.style.display === 'none') {
+      wandBtn.style.display = '';
+    }
   }
 
-  function watchQrBar() {
-    var target = hostDoc.getElementById('send_form');
+  function watchExtensionsMenu() {
+    var target = hostDoc.getElementById('extensionsMenu') || hostDoc.body;
     if (!target || typeof MutationObserver === 'undefined') return;
-    if (qrObserver) qrObserver.disconnect();
-    qrObserver = new MutationObserver(function () {
-      if (!hostDoc.getElementById(BTN_ID)) buildButton();
+    if (menuObserver) menuObserver.disconnect();
+    menuObserver = new MutationObserver(function () {
+      if (!hostDoc.getElementById(BTN_ID) && hostDoc.getElementById('extensionsMenu')) {
+        buildMenuButton();
+      }
     });
-    qrObserver.observe(target, { childList: true, subtree: true });
+    menuObserver.observe(target, { childList: true });
   }
 
   function onKeydown(e) {
@@ -228,9 +254,9 @@
 
   function dispose() {
     close();
-    if (qrObserver) {
-      qrObserver.disconnect();
-      qrObserver = null;
+    if (menuObserver) {
+      menuObserver.disconnect();
+      menuObserver = null;
     }
     hostDoc.removeEventListener('keydown', onKeydown);
     var ov = hostDoc.getElementById(OV_ID);
@@ -239,6 +265,8 @@
     if (b) b.remove();
     var st = hostDoc.getElementById(STYLE_ID);
     if (st) st.remove();
+    iframeReady = false;
+    iframeLoading = false;
   }
 
   if (hostWin.__dshHost && typeof hostWin.__dshHost.dispose === 'function') {
@@ -246,17 +274,8 @@
   }
 
   ensureHostStyle();
-  if (typeof eventOn === 'function' && typeof getButtonEvent === 'function') {
-    try {
-      eventOn(getButtonEvent('命定沉浸外壳'), open);
-    } catch (e) {
-      buildButton();
-      watchQrBar();
-    }
-  } else {
-    buildButton();
-    watchQrBar();
-  }
+  buildMenuButton();
+  watchExtensionsMenu();
   hostDoc.addEventListener('keydown', onKeydown);
   hostWin.__dshHost = { version: VERSION, open: open, close: close, dispose: dispose };
   console.log('[命定外壳] 酒馆助手脚本已加载 ' + VERSION);
