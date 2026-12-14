@@ -5,6 +5,7 @@ assets/astaria-map.webp  (1300.5 KB)
 assets/astaria-map-mini.webp  (294.0 KB)
 assets/bg-book-dark.webp  (80.8 KB)
 assets/bg-book-warm.webp  (124.3 KB)
+assets/crest.webp  (158.7 KB)
 assets/ui-ledger-dark.webp  (18.5 KB)
 assets/ui-ledger-warm.webp  (55.0 KB)
 assets/ui-ledger-divider.webp  (9.8 KB)
@@ -31,4 +32,4 @@ assets/ui-tab-fate.webp  (6.7 KB)
 assets/ui-tab-quest.webp  (6.4 KB)
 assets/ui-tab-news.webp  (7.7 KB)
 
-# 合计: 29 个文件, 2.21 MB
+# 合计: 30 个文件, 2.36 MB
